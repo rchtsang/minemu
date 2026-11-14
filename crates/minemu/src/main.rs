@@ -4,9 +4,10 @@ use std::{
     process::ExitCode,
 };
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use minemu::{
-    CliError, DEFAULT_MAX_TICKS, RunOptions, package_manifest, run_headless, run_image, run_tui,
+    CliError, DEFAULT_MAX_TICKS, RunOptions, TestReport, package_manifest, run_image, run_test,
+    run_tui,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -62,16 +63,52 @@ enum Command {
         headless: bool,
     },
     /// Run scheduled UART input and assertions from a TOML test manifest.
+    ///
+    /// Exits 0 when every assertion passes, 1 when an assertion fails, and 2
+    /// for manifest, setup, or emulator runtime errors.
     Test {
         /// TOML test manifest naming a system image and expected observations.
         #[arg(value_name = "MANIFEST")]
         manifest: PathBuf,
+        /// Result format: `text` prints failures and captured output to stderr;
+        /// `json` prints a report of every assertion.
+        #[arg(long, value_enum, default_value_t = ReportFormat::Text)]
+        report: ReportFormat,
+        /// Also write the JSON report to PATH, in either format. With
+        /// `--report json`, nothing is printed to standard output.
+        #[arg(long, value_name = "PATH")]
+        report_file: Option<PathBuf>,
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum ReportFormat {
+    Text,
+    Json,
+}
+
+/// Exit status for a failed assertion; other errors use [`EXIT_ERROR`].
+const EXIT_ASSERTION_FAILED: u8 = 1;
+/// Exit status for manifest, setup, and runtime errors from `minemu test`.
+const EXIT_ERROR: u8 = 2;
+/// Lines of captured UART output shown after a failed text-mode test.
+const FAILURE_OUTPUT_LINES: usize = 20;
+
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match init_logging(cli.log_file.as_deref()).and_then(|()| execute(cli.command)) {
+    if let Err(error) = init_logging(cli.log_file.as_deref()) {
+        eprintln!("minemu: {error}");
+        return ExitCode::FAILURE;
+    }
+    if let Command::Test {
+        manifest,
+        report,
+        report_file,
+    } = cli.command
+    {
+        return test(&manifest, report, report_file.as_deref());
+    }
+    match execute(cli.command) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("minemu: {error}");
@@ -141,10 +178,74 @@ fn execute(command: Command) -> minemu::Result<()> {
             }
             Ok(())
         }
-        Command::Test { manifest } => {
-            run_headless(manifest)?;
-            Ok(())
+        Command::Test { .. } => unreachable!("handled before dispatch"),
+    }
+}
+
+/// Runs one test manifest and reports it in the requested format.
+fn test(manifest: &Path, format: ReportFormat, report_file: Option<&Path>) -> ExitCode {
+    let report = run_test(manifest);
+    let json = || serde_json::to_string_pretty(&report).expect("test reports serialize");
+    if let Some(path) = report_file
+        && let Err(source) = fs::write(path, json() + "\n")
+    {
+        eprintln!(
+            "minemu: {}",
+            CliError::Write {
+                path: path.into(),
+                source
+            }
+        );
+        return ExitCode::from(EXIT_ERROR);
+    }
+    match format {
+        ReportFormat::Json if report_file.is_none() => println!("{}", json()),
+        ReportFormat::Json => {}
+        ReportFormat::Text => print_failures(&report),
+    }
+    ExitCode::from(exit_status(&report))
+}
+
+/// 0 when every assertion passes, 1 when one fails, 2 for any error.
+fn exit_status(report: &TestReport) -> u8 {
+    if report.error.is_some() {
+        EXIT_ERROR
+    } else if report.passed {
+        0
+    } else {
+        EXIT_ASSERTION_FAILED
+    }
+}
+
+/// Prints an error or every failed assertion, followed by the end of the
+/// captured output. A passing test prints nothing.
+fn print_failures(report: &TestReport) {
+    if let Some(error) = &report.error {
+        eprintln!("minemu: {error}");
+    } else if report.passed {
+        return;
+    }
+    for failure in report.failures() {
+        eprintln!("minemu: headless assertion failed: {}", failure.describe());
+    }
+    for (name, output) in [("UART0", &report.uart0), ("UART1", &report.uart1)] {
+        if output.is_empty() {
+            continue;
         }
+        let lines = output.lines().collect::<Vec<_>>();
+        let shown = &lines[lines.len().saturating_sub(FAILURE_OUTPUT_LINES)..];
+        eprintln!("--- {name} output (last {} lines) ---", shown.len());
+        for line in shown {
+            eprintln!("{line}");
+        }
+    }
+    if !report.trace.is_empty() {
+        let values = report
+            .trace
+            .iter()
+            .map(|value| format!("{value:#010x}"))
+            .collect::<Vec<_>>();
+        eprintln!("--- trace values ---\n{}", values.join(" "));
     }
 }
 
@@ -153,6 +254,16 @@ mod tests {
     use clap::{CommandFactory, Parser};
 
     use super::{Cli, Command};
+
+    #[test]
+    fn test_exit_status_separates_failures_from_errors() {
+        let mut report = minemu::run_test("missing.toml");
+        assert_eq!(super::exit_status(&report), 2);
+        report.error = None;
+        assert_eq!(super::exit_status(&report), 1);
+        report.passed = true;
+        assert_eq!(super::exit_status(&report), 0);
+    }
 
     #[test]
     fn generated_help_describes_tui_first_run_mode() {

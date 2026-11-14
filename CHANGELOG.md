@@ -2,6 +2,25 @@
 
 All notable changes to `minemu` are documented in this file.
 
+## Unreleased
+
+### Added
+
+- `minemu test --report json` and `--report-file PATH`: a structured report of
+  every assertion with expected and actual values, the captured UART output,
+  and trace values.
+- Assertions `uart0_equals`/`uart1_equals`, `uart0_not_contains`/
+  `uart1_not_contains`, and `trace_contains` (ordered subsequence).
+
+### Changed
+
+- `minemu test` evaluates every assertion instead of stopping at the first
+  failure, and a failing test prints each failure plus the end of the captured
+  UART output and the trace values.
+- `minemu test` exit status: 1 for failed assertions, 2 for manifest, setup, or
+  emulator runtime errors (previously 1 for everything). An emulator runtime
+  failure is now reported as an error rather than an assertion failure.
+
 ## 0.2.4 - 2026-11-13
 
 ### Changed

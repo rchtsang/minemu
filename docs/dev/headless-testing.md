@@ -145,6 +145,8 @@ All scalar and sequence fields under `[assert]` are optional.
 |---|---|---|
 | `uart0_contains` | string | Case-sensitive contiguous substring of retained UART0 text |
 | `uart1_contains` | string | Case-sensitive contiguous substring of retained UART1 text |
+| `uart0_equals` / `uart1_equals` | string | The whole retained text of that port |
+| `uart0_not_contains` / `uart1_not_contains` | array of strings | None of the strings appears in the retained text; each string is reported separately |
 | `ticks_at_least` | `u64` | Execution tick must be greater than or equal to the value |
 | `execution_lifecycle` | `"paused"` or `"stopped"` | Exact pre-shutdown lifecycle |
 | `shutdown_lifecycle` | `"stopped"` | Exact final lifecycle |
@@ -152,11 +154,13 @@ All scalar and sequence fields under `[assert]` are optional.
 | `cpu_mode` | `"user"`, `"fiq"`, `"irq"`, `"supervisor"`, `"abort"`, `"undefined"`, or `"system"` | Exact A32 mode in `CPSR[4:0]` at the paused execution snapshot |
 | `fault_status` | `u32` | Exact raw DFSR value of the latest fault; a missing fault fails |
 | `trace_values` | array of `u32` | Exact retained trace-value sequence, including order and length |
+| `trace_contains` | array of `u32` | The values appear in this order within the retained sequence, not necessarily adjacent |
 
 UART comparisons operate on each port's newest 8,192 transmitted bytes after
 lossy UTF-8 conversion. Invalid byte sequences become the replacement
-character. The fields are substring checks, not raw-byte or whole-output
-comparisons; an empty expected string always matches.
+character. `*_contains` and `*_not_contains` are substring checks, and an empty
+expected string always matches. `*_equals` compares the whole retained text,
+so it only suits output shorter than the 8,192-byte window.
 
 `cpu_mode` observes the processor at the test deadline. A guest that repeatedly
 enters SVC or IRQ handling can legitimately be paused in a privileged mode, so
@@ -166,6 +170,8 @@ point. `fault_status` does not compare DFAR and there is no assertion for “no 
 compares values exactly. Its source is the trace subset of the newest 4,096
 global observable events; exceptions consume capacity and may evict older trace
 events. `trace_values = []` asserts that no trace value remains in that history.
+`trace_contains` uses the same history but tolerates other values in between,
+which suits guests whose interleaving legitimately varies.
 
 ## Block-Media Assertions
 
@@ -187,15 +193,38 @@ than the media length.
 
 ## Result And Exit Behavior
 
-Assertions stop at the first failure. Execution assertions are evaluated in
-this order: runtime failure, UART0,
-UART1, ticks, execution lifecycle, shutdown lifecycle, MMU state, fault status,
-then trace values. Block-media assertions follow in manifest order.
+Every assertion is evaluated, in this order: UART0 (`contains`, `equals`, each
+`not_contains`), the same for UART1, ticks, execution lifecycle, shutdown
+lifecycle, MMU state, CPU mode, fault status, trace values, trace subsequence,
+then block media in manifest order. An emulator runtime failure is an error, and
+no assertion is evaluated after one.
 
-Success prints nothing and returns status 0. Captured UART output is not printed.
-Manifest, setup, runtime, persistence, and assertion errors are written to
-standard error as `minemu: MESSAGE` and return nonzero. There is no structured
-result output or distinct exit status for assertion failures.
+| Exit status | Meaning |
+|---|---|
+| `0` | Every assertion passed |
+| `1` | At least one assertion failed |
+| `2` | Manifest, setup, or emulator runtime error |
+
+With the default `--report text`, a passing test prints nothing. A failing test
+prints one `minemu: headless assertion failed: NAME: expected …, got …` line per
+failed assertion on standard error, then the last 20 lines of each port's
+captured UART output and the retained trace values. An error prints
+`minemu: MESSAGE`.
+
+`--report json` prints a report to standard output instead, and
+`--report-file PATH` writes the same report to a file in either mode (so a
+grader can capture JSON while students still see text). The exit status is the
+same in every mode. The report is one object:
+
+| Key | Value |
+|---|---|
+| `manifest` | Manifest path as given |
+| `passed` | `true` only when there is no error and every assertion passed |
+| `error` | Error message, or `null` |
+| `ticks`, `execution_lifecycle`, `shutdown_lifecycle` | Snapshot values, or `null` if the run did not happen |
+| `assertions` | Array of `{name, passed, expected, actual}`; `actual` is `null` for passing assertions |
+| `uart0`, `uart1` | Retained UART text (newest 8,192 bytes, lossy UTF-8) |
+| `trace` | Retained trace values |
 
 A flush error is recorded in runtime status. A persistent error that makes the
 final lifecycle `failed` fails the test automatically. If a deadline-pause

@@ -14,7 +14,7 @@ use minemu_runtime::{
     LifecycleState, RuntimeConfig, RuntimeError, RuntimeHandle, RuntimeInspection,
     RuntimeInspectionRequest, RuntimeStatus, ScheduledUartInput, UartPort,
 };
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{
     CliError, Result,
@@ -98,6 +98,12 @@ pub struct HeadlessTest {
 pub struct HeadlessAssertion {
     pub uart0_contains: Option<String>,
     pub uart1_contains: Option<String>,
+    pub uart0_equals: Option<String>,
+    pub uart1_equals: Option<String>,
+    #[serde(default)]
+    pub uart0_not_contains: Vec<String>,
+    #[serde(default)]
+    pub uart1_not_contains: Vec<String>,
     pub ticks_at_least: Option<u64>,
     pub execution_lifecycle: Option<ExpectedExecutionLifecycle>,
     pub shutdown_lifecycle: Option<ExpectedShutdownLifecycle>,
@@ -105,8 +111,73 @@ pub struct HeadlessAssertion {
     pub cpu_mode: Option<ExpectedCpuMode>,
     pub fault_status: Option<u32>,
     pub trace_values: Option<Vec<u32>>,
+    pub trace_contains: Option<Vec<u32>>,
     #[serde(default)]
     pub block_media: Vec<BlockMediaAssertion>,
+}
+
+/// Outcome of one manifest assertion.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AssertionOutcome {
+    /// Manifest field the outcome belongs to, e.g. `uart0_contains`.
+    pub name: String,
+    pub passed: bool,
+    /// What the assertion requires.
+    pub expected: String,
+    /// What was observed instead; present only when the assertion failed.
+    pub actual: Option<String>,
+}
+
+impl AssertionOutcome {
+    fn check(name: impl Into<String>, passed: bool, expected: String, actual: String) -> Self {
+        Self {
+            name: name.into(),
+            passed,
+            expected,
+            actual: (!passed).then_some(actual),
+        }
+    }
+
+    /// One-line description of a failure.
+    pub fn describe(&self) -> String {
+        match &self.actual {
+            Some(actual) => format!("{}: expected {}, got {}", self.name, self.expected, actual),
+            None => format!("{}: {}", self.name, self.expected),
+        }
+    }
+}
+
+fn hex_list(values: &[u32]) -> String {
+    let values = values
+        .iter()
+        .map(|value| format!("{value:#010x}"))
+        .collect::<Vec<_>>();
+    format!("[{}]", values.join(", "))
+}
+
+/// Complete, machine-readable result of one `minemu test` manifest.
+#[derive(Clone, Debug, Serialize)]
+pub struct TestReport {
+    pub manifest: PathBuf,
+    /// Whether the run completed without error and every assertion passed.
+    pub passed: bool,
+    /// Manifest, setup, or emulator runtime error; assertions are not evaluated.
+    pub error: Option<String>,
+    pub ticks: Option<u64>,
+    pub execution_lifecycle: Option<String>,
+    pub shutdown_lifecycle: Option<String>,
+    pub assertions: Vec<AssertionOutcome>,
+    /// Retained UART output (the newest bytes), decoded lossily as UTF-8.
+    pub uart0: String,
+    pub uart1: String,
+    pub trace: Vec<u32>,
+}
+
+impl TestReport {
+    /// The assertions that failed.
+    pub fn failures(&self) -> impl Iterator<Item = &AssertionOutcome> {
+        self.assertions.iter().filter(|outcome| !outcome.passed)
+    }
 }
 
 /// Expected bytes at one offset in the attached block media.
@@ -310,9 +381,59 @@ fn spawn_runtime(
     RuntimeHandle::spawn(config).map_err(|error| CliError::Runtime(error.to_string()))
 }
 
-/// Loads and executes a declarative headless test manifest.
+/// Loads and executes a declarative headless test manifest, failing on the
+/// first failed assertion.
 pub fn run_headless(path: impl AsRef<Path>) -> Result<RunResult> {
+    let (result, outcomes) = execute_test(path.as_ref())?;
+    runtime_failure(&result)?;
+    match outcomes.into_iter().find(|outcome| !outcome.passed) {
+        Some(failure) => Err(CliError::Assertion(failure.describe())),
+        None => Ok(result),
+    }
+}
+
+/// Runs a manifest and reports every assertion outcome. Errors are recorded
+/// in the report rather than returned.
+pub fn run_test(path: impl AsRef<Path>) -> TestReport {
     let path = path.as_ref();
+    let mut report = TestReport {
+        manifest: path.to_path_buf(),
+        passed: false,
+        error: None,
+        ticks: None,
+        execution_lifecycle: None,
+        shutdown_lifecycle: None,
+        assertions: Vec::new(),
+        uart0: String::new(),
+        uart1: String::new(),
+        trace: Vec::new(),
+    };
+    let (result, outcomes) = match execute_test(path) {
+        Ok(run) => run,
+        Err(error) => {
+            report.error = Some(error.to_string());
+            return report;
+        }
+    };
+    report.ticks = Some(result.execution_status.machine.ticks);
+    report.execution_lifecycle = Some(lifecycle_name(result.execution_status.lifecycle));
+    report.shutdown_lifecycle = Some(lifecycle_name(result.shutdown_status.lifecycle));
+    report.uart0 = String::from_utf8_lossy(&result.uart0_output).into_owned();
+    report.uart1 = String::from_utf8_lossy(&result.uart1_output).into_owned();
+    report.trace = trace_values(&result);
+    match runtime_failure(&result) {
+        Err(error) => report.error = Some(error.to_string()),
+        Ok(()) => {
+            report.passed = outcomes.iter().all(|outcome| outcome.passed);
+            report.assertions = outcomes;
+        }
+    }
+    report
+}
+
+/// Runs a manifest and evaluates every assertion. Returns an error only for
+/// manifest and setup problems.
+fn execute_test(path: &Path) -> Result<(RunResult, Vec<AssertionOutcome>)> {
     let test: HeadlessTest = read_toml(path)?;
     if !test.assert.has_expectations() {
         return Err(CliError::Assertion(
@@ -333,12 +454,27 @@ pub fn run_headless(path: impl AsRef<Path>) -> Result<RunResult> {
         },
         &test.ram_prefill,
     )?;
-    assert_result(&result, &test.assert)?;
-    assert_block_media(
+    let mut outcomes = evaluate(&result, &test.assert);
+    outcomes.extend(block_media_outcomes(
         [block0_media_path.as_deref(), block1_media_path.as_deref()],
         &test.assert.block_media,
-    )?;
-    Ok(result)
+    )?);
+    Ok((result, outcomes))
+}
+
+fn lifecycle_name(lifecycle: LifecycleState) -> String {
+    format!("{lifecycle:?}").to_lowercase()
+}
+
+fn trace_values(result: &RunResult) -> Vec<u32> {
+    result
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            ObservableEvent::Trace(event) => Some(event.value),
+            ObservableEvent::Exception(_) => None,
+        })
+        .collect()
 }
 
 fn resolve_block_media_paths(test: &HeadlessTest, root: &Path) -> Result<[Option<PathBuf>; 2]> {
@@ -411,106 +547,189 @@ fn prefill_write(fill: &RamPrefill) -> Result<(PhysicalAddress, Vec<u8>)> {
     Ok((address, vec![fill.value; fill.length as usize]))
 }
 
+/// Fails with the first failed assertion, for callers that need only pass/fail.
+#[cfg(test)]
 fn assert_result(result: &RunResult, assertion: &HeadlessAssertion) -> Result<()> {
-    if result.failed() {
-        let detail = result
-            .execution_status
-            .last_error
-            .as_deref()
-            .or(result.shutdown_status.last_error.as_deref())
-            .unwrap_or("unknown runtime failure");
-        return Err(CliError::Assertion(format!(
-            "emulator runtime failed: {detail}"
-        )));
-    }
-    if let Some(expected) = &assertion.uart0_contains
-        && !String::from_utf8_lossy(&result.uart0_output).contains(expected)
+    runtime_failure(result)?;
+    match evaluate(result, assertion)
+        .into_iter()
+        .find(|outcome| !outcome.passed)
     {
-        return Err(CliError::Assertion(
-            "UART0 output did not contain expected text".into(),
-        ));
+        Some(failure) => Err(CliError::Assertion(failure.describe())),
+        None => Ok(()),
     }
-    if let Some(expected) = &assertion.uart1_contains
-        && !String::from_utf8_lossy(&result.uart1_output).contains(expected)
-    {
-        return Err(CliError::Assertion(
-            "UART1 output did not contain expected text".into(),
-        ));
+}
+
+/// Reports an emulator runtime failure, in which case assertions are meaningless.
+fn runtime_failure(result: &RunResult) -> Result<()> {
+    if !result.failed() {
+        return Ok(());
     }
-    if let Some(ticks) = assertion.ticks_at_least
-        && result.execution_status.machine.ticks < ticks
+    let detail = result
+        .execution_status
+        .last_error
+        .as_deref()
+        .or(result.shutdown_status.last_error.as_deref())
+        .unwrap_or("unknown runtime failure");
+    Err(CliError::RuntimeFailed(detail.to_owned()))
+}
+
+/// Evaluates every snapshot assertion in manifest order.
+fn evaluate(result: &RunResult, assertion: &HeadlessAssertion) -> Vec<AssertionOutcome> {
+    let mut outcomes = Vec::new();
+    let mut check = |name: &str, passed: bool, expected: String, actual: String| {
+        outcomes.push(AssertionOutcome::check(name, passed, expected, actual));
+    };
+    let uart = [
+        (
+            "UART0",
+            "uart0",
+            String::from_utf8_lossy(&result.uart0_output),
+        ),
+        (
+            "UART1",
+            "uart1",
+            String::from_utf8_lossy(&result.uart1_output),
+        ),
+    ];
+    let expectations = [
+        (
+            &assertion.uart0_contains,
+            &assertion.uart0_equals,
+            &assertion.uart0_not_contains,
+        ),
+        (
+            &assertion.uart1_contains,
+            &assertion.uart1_equals,
+            &assertion.uart1_not_contains,
+        ),
+    ];
+    for ((label, field, output), (contains, equals, not_contains)) in uart.iter().zip(expectations)
     {
-        return Err(CliError::Assertion(
-            "virtual time did not reach the required tick".into(),
-        ));
+        if let Some(expected) = contains {
+            check(
+                &format!("{field}_contains"),
+                output.contains(expected.as_str()),
+                format!("{label} output containing {expected:?}"),
+                format!("{label} output without it"),
+            );
+        }
+        if let Some(expected) = equals {
+            check(
+                &format!("{field}_equals"),
+                output == expected,
+                format!("{label} output {expected:?}"),
+                format!("{output:?}"),
+            );
+        }
+        for forbidden in not_contains {
+            check(
+                &format!("{field}_not_contains"),
+                !output.contains(forbidden.as_str()),
+                format!("{label} output without {forbidden:?}"),
+                format!("{label} output containing it"),
+            );
+        }
     }
-    if let Some(expected) = &assertion.execution_lifecycle
-        && !matches!(
-            (expected, result.execution_status.lifecycle),
-            (ExpectedExecutionLifecycle::Paused, LifecycleState::Paused)
-                | (ExpectedExecutionLifecycle::Stopped, LifecycleState::Stopped)
-        )
-    {
-        return Err(CliError::Assertion(
-            "unexpected execution lifecycle state".into(),
-        ));
+    let ticks = result.execution_status.machine.ticks;
+    if let Some(expected) = assertion.ticks_at_least {
+        check(
+            "ticks_at_least",
+            ticks >= expected,
+            format!("at least {expected} ticks"),
+            format!("{ticks}"),
+        );
     }
-    if let Some(expected) = &assertion.shutdown_lifecycle
-        && !matches!(
-            (expected, result.shutdown_status.lifecycle),
-            (ExpectedShutdownLifecycle::Stopped, LifecycleState::Stopped)
-        )
-    {
-        return Err(CliError::Assertion(
-            "unexpected shutdown lifecycle state".into(),
-        ));
+    if let Some(expected) = &assertion.execution_lifecycle {
+        let actual = result.execution_status.lifecycle;
+        check(
+            "execution_lifecycle",
+            matches!(
+                (expected, actual),
+                (ExpectedExecutionLifecycle::Paused, LifecycleState::Paused)
+                    | (ExpectedExecutionLifecycle::Stopped, LifecycleState::Stopped)
+            ),
+            format!("{expected:?}"),
+            format!("{actual:?}"),
+        );
     }
-    if let Some(enabled) = assertion.mmu_enabled
-        && result.mmu.map(|mmu| mmu.enabled) != Some(enabled)
-    {
-        return Err(CliError::Assertion("unexpected MMU enabled state".into()));
+    if let Some(expected) = &assertion.shutdown_lifecycle {
+        let actual = result.shutdown_status.lifecycle;
+        check(
+            "shutdown_lifecycle",
+            matches!(
+                (expected, actual),
+                (ExpectedShutdownLifecycle::Stopped, LifecycleState::Stopped)
+            ),
+            format!("{expected:?}"),
+            format!("{actual:?}"),
+        );
     }
-    if let Some(expected) = assertion.cpu_mode
-        && result.cpu_mode != Some(expected.bits())
-    {
-        return Err(CliError::Assertion(format!(
-            "unexpected CPU mode: expected {expected:?}, got {:?}",
-            result.cpu_mode
-        )));
+    if let Some(expected) = assertion.mmu_enabled {
+        let actual = result.mmu.map(|mmu| mmu.enabled);
+        check(
+            "mmu_enabled",
+            actual == Some(expected),
+            format!("{expected}"),
+            actual.map_or_else(|| "no MMU snapshot".into(), |actual| actual.to_string()),
+        );
+    }
+    if let Some(expected) = assertion.cpu_mode {
+        check(
+            "cpu_mode",
+            result.cpu_mode == Some(expected.bits()),
+            format!("{expected:?} mode"),
+            result.cpu_mode.map_or_else(
+                || "no CPU snapshot".into(),
+                |bits| format!("mode bits {bits:#04x}"),
+            ),
+        );
     }
     if let Some(expected) = assertion.fault_status {
         let actual = result
             .mmu
             .and_then(|mmu| mmu.last_fault_status)
             .map(|status| status.raw());
-        if actual != Some(expected) {
-            return Err(CliError::Assertion(format!(
-                "unexpected fault status: expected {expected:#010x}, got {actual:?}"
-            )));
-        }
+        check(
+            "fault_status",
+            actual == Some(expected),
+            format!("fault status {expected:#010x}"),
+            actual.map_or_else(|| "no fault".into(), |status| format!("{status:#010x}")),
+        );
     }
-    if let Some(values) = &assertion.trace_values {
-        let actual = result
-            .events
+    let trace = trace_values(result);
+    if let Some(expected) = &assertion.trace_values {
+        check(
+            "trace_values",
+            &trace == expected,
+            format!("trace values {}", hex_list(expected)),
+            hex_list(&trace),
+        );
+    }
+    if let Some(expected) = &assertion.trace_contains {
+        let mut remaining = trace.iter();
+        let found = expected
             .iter()
-            .filter_map(|event| match event {
-                ObservableEvent::Trace(event) => Some(event.value),
-                ObservableEvent::Exception(_) => None,
-            })
-            .collect::<Vec<_>>();
-        if &actual != values {
-            return Err(CliError::Assertion(format!(
-                "unexpected trace values: expected {values:?}, got {actual:?}"
-            )));
-        }
+            .all(|value| remaining.any(|actual| actual == value));
+        check(
+            "trace_contains",
+            found,
+            format!("trace values containing {} in order", hex_list(expected)),
+            hex_list(&trace),
+        );
     }
-    Ok(())
+    outcomes
 }
 
 impl HeadlessAssertion {
     fn has_expectations(&self) -> bool {
         self.uart0_contains.is_some()
             || self.uart1_contains.is_some()
+            || self.uart0_equals.is_some()
+            || self.uart1_equals.is_some()
+            || !self.uart0_not_contains.is_empty()
+            || !self.uart1_not_contains.is_empty()
+            || self.trace_contains.is_some()
             || self.ticks_at_least.is_some()
             || self.execution_lifecycle.is_some()
             || self.shutdown_lifecycle.is_some()
@@ -522,58 +741,60 @@ impl HeadlessAssertion {
     }
 }
 
-fn assert_block_media(paths: [Option<&Path>; 2], assertions: &[BlockMediaAssertion]) -> Result<()> {
-    for assertion in assertions {
-        let path = paths[usize::from(assertion.unit)].ok_or_else(|| {
-            CliError::Assertion(format!(
-                "block media assertion for unit {} requires an attached media path",
-                assertion.unit
-            ))
-        })?;
-        assert_block_media_contents(&read(path)?, assertion, path)?;
-    }
-    Ok(())
+/// Checks persisted media after shutdown. A missing or unreadable media file is
+/// a setup error; out-of-range regions and mismatches are failed assertions.
+fn block_media_outcomes(
+    paths: [Option<&Path>; 2],
+    assertions: &[BlockMediaAssertion],
+) -> Result<Vec<AssertionOutcome>> {
+    assertions
+        .iter()
+        .map(|assertion| {
+            let path = paths[usize::from(assertion.unit)].ok_or_else(|| {
+                CliError::Assertion(format!(
+                    "block media assertion for unit {} requires an attached media path",
+                    assertion.unit
+                ))
+            })?;
+            Ok(block_media_outcome(&read(path)?, assertion, path))
+        })
+        .collect()
 }
 
-fn assert_block_media_contents(
+fn block_media_outcome(
     media: &[u8],
     assertion: &BlockMediaAssertion,
     path: &Path,
-) -> Result<()> {
-    let region = format!(
-        "block unit {} media {} region at offset {}",
+) -> AssertionOutcome {
+    let expected = format!(
+        "block unit {} media {} to hold {:?} at offset {}",
         assertion.unit,
         path.display(),
+        assertion.bytes,
         assertion.offset
     );
-    let out_of_range = || {
-        CliError::Assertion(format!(
-            "{region} is out of range for {} bytes",
-            media.len()
-        ))
-    };
-    let start = usize::try_from(assertion.offset).map_err(|_| out_of_range())?;
-    let end = start
-        .checked_add(assertion.bytes.len())
-        .ok_or_else(out_of_range)?;
-    let actual = media.get(start..end).ok_or_else(|| {
-        CliError::Assertion(format!(
-            "{region} with length {} is out of range for {} bytes",
-            assertion.bytes.len(),
-            media.len()
-        ))
-    })?;
-    if actual != assertion.bytes {
-        return Err(CliError::Assertion(format!(
-            "block unit {} media {} mismatch at offset {}: expected {:?}, got {:?}",
-            assertion.unit,
-            path.display(),
-            assertion.offset,
-            assertion.bytes,
-            actual
-        )));
+    let region = usize::try_from(assertion.offset)
+        .ok()
+        .and_then(|start| Some(start..start.checked_add(assertion.bytes.len())?))
+        .and_then(|range| media.get(range));
+    match region {
+        Some(actual) => AssertionOutcome::check(
+            "block_media",
+            actual == assertion.bytes,
+            expected,
+            format!("{actual:?}"),
+        ),
+        None => AssertionOutcome::check(
+            "block_media",
+            false,
+            expected,
+            format!(
+                "a region of length {} out of range for {} bytes",
+                assertion.bytes.len(),
+                media.len()
+            ),
+        ),
     }
-    Ok(())
 }
 
 fn deserialize_block_unit<'de, D>(deserializer: D) -> std::result::Result<u8, D::Error>
@@ -612,7 +833,7 @@ mod tests {
 
     use super::{
         BlockMediaAssertion, HeadlessAssertion, HeadlessTest, RamPrefill, RunResult, RuntimeStart,
-        SystemSpec, assert_block_media_contents, assert_result, resolve_block_media_paths,
+        SystemSpec, assert_result, block_media_outcome, evaluate, resolve_block_media_paths,
         runtime_config,
     };
     use crate::CliError;
@@ -688,7 +909,7 @@ mod tests {
         supervisor.cpu_mode = Some(0x13);
         assert!(matches!(
             assert_result(&supervisor, &assertion),
-            Err(CliError::Assertion(message)) if message.contains("unexpected CPU mode")
+            Err(CliError::Assertion(message)) if message.contains("cpu_mode: expected User mode")
         ));
     }
 
@@ -704,7 +925,7 @@ mod tests {
         failed.execution_status.last_error = Some("backend stopped".into());
         assert!(matches!(
             assert_result(&failed, &assertion),
-            Err(CliError::Assertion(message)) if message.contains("backend stopped")
+            Err(CliError::RuntimeFailed(message)) if message.contains("backend stopped")
         ));
     }
 
@@ -715,41 +936,69 @@ mod tests {
             offset: 2,
             bytes: vec![0x22, 0x33],
         };
-        assert_block_media_contents(
-            &[0x00, 0x11, 0x22, 0x33],
-            &expected,
-            std::path::Path::new("disk.img"),
-        )
-        .unwrap();
+        let media = [0x00, 0x11, 0x22, 0x33];
+        assert!(block_media_outcome(&media, &expected, std::path::Path::new("disk.img")).passed);
 
         let out_of_range = BlockMediaAssertion {
             unit: 1,
             offset: 3,
             bytes: vec![0x33, 0x44],
         };
-        assert!(matches!(
-            assert_block_media_contents(
-                &[0x00, 0x11, 0x22, 0x33],
-                &out_of_range,
-                std::path::Path::new("swap.img")
-            ),
-            Err(CliError::Assertion(message)) if message.contains("out of range")
-                && message.contains("unit 1") && message.contains("swap.img")
-        ));
+        let outcome = block_media_outcome(&media, &out_of_range, std::path::Path::new("swap.img"));
+        assert!(!outcome.passed);
+        let description = outcome.describe();
+        assert!(
+            description.contains("out of range")
+                && description.contains("unit 1")
+                && description.contains("swap.img")
+        );
 
         let mismatch = BlockMediaAssertion {
             unit: 0,
             offset: 2,
             bytes: vec![0xaa, 0xbb],
         };
-        assert!(matches!(
-            assert_block_media_contents(
-                &[0x00, 0x11, 0x22, 0x33],
-                &mismatch,
-                std::path::Path::new("disk.img")
-            ),
-            Err(CliError::Assertion(message)) if message.contains("mismatch")
-        ));
+        let outcome = block_media_outcome(&media, &mismatch, std::path::Path::new("disk.img"));
+        assert!(!outcome.passed && outcome.actual.as_deref() == Some("[34, 51]"));
+    }
+
+    #[test]
+    fn every_assertion_is_evaluated_and_reported() {
+        let assertion: HeadlessAssertion = toml::from_str(
+            "uart0_contains = 'missing'\nuart0_equals = 'ready'\n\
+             uart0_not_contains = ['rea', 'panic']\nticks_at_least = 99\n\
+             trace_contains = [2, 3]\n",
+        )
+        .unwrap();
+        let mut run = result(b"ready");
+        run.events = [1, 2, 9, 3]
+            .into_iter()
+            .map(|value| {
+                minemu_platform::ObservableEvent::Trace(minemu_platform::TraceInspectionEvent {
+                    tick: 0,
+                    value,
+                })
+            })
+            .collect();
+        let outcomes = evaluate(&run, &assertion);
+        let summary = outcomes
+            .iter()
+            .map(|outcome| (outcome.name.as_str(), outcome.passed))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            summary,
+            [
+                ("uart0_contains", false),
+                ("uart0_equals", true),
+                ("uart0_not_contains", false),
+                ("uart0_not_contains", true),
+                ("ticks_at_least", false),
+                ("trace_contains", true),
+            ]
+        );
+
+        let out_of_order: HeadlessAssertion = toml::from_str("trace_contains = [3, 2]\n").unwrap();
+        assert!(!evaluate(&run, &out_of_order)[0].passed);
     }
 
     #[test]
@@ -937,6 +1186,78 @@ block_media_bytes = []
         };
         assert_eq!(bytes, [0; 8]);
         runtime.shutdown().unwrap();
+    }
+
+    #[test]
+    fn reports_every_outcome_as_json_and_records_setup_errors() {
+        let dir = std::env::temp_dir().join(format!("minemu-report-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("boot.bin"), test_boot_rom()).unwrap();
+        std::fs::write(dir.join("system.img"), boot_test_image().bytes()).unwrap();
+        let manifest = dir.join("test.toml");
+        std::fs::write(
+            &manifest,
+            "image = 'system.img'\nboot_rom = 'boot.bin'\nmax_ticks = 50\n\
+             [assert]\nticks_at_least = 50\nuart0_contains = 'hello'\n",
+        )
+        .unwrap();
+
+        let report = super::run_test(&manifest);
+        assert_eq!(report.error, None);
+        assert!(!report.passed);
+        assert_eq!(report.ticks, Some(50));
+        assert_eq!(report.execution_lifecycle.as_deref(), Some("paused"));
+        let failures = report
+            .failures()
+            .map(|outcome| outcome.name.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(failures, ["uart0_contains"]);
+
+        let json = serde_json::to_value(&report).unwrap();
+        let keys = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            keys,
+            [
+                "assertions",
+                "error",
+                "execution_lifecycle",
+                "manifest",
+                "passed",
+                "shutdown_lifecycle",
+                "ticks",
+                "trace",
+                "uart0",
+                "uart1",
+            ]
+        );
+        assert_eq!(
+            json["assertions"][0],
+            serde_json::json!({
+                "name": "uart0_contains",
+                "passed": false,
+                "expected": "UART0 output containing \"hello\"",
+                "actual": "UART0 output without it",
+            })
+        );
+        assert_eq!(
+            json["assertions"][1],
+            serde_json::json!({
+                "name": "ticks_at_least",
+                "passed": true,
+                "expected": "at least 50 ticks",
+                "actual": null,
+            })
+        );
+
+        let missing = super::run_test(dir.join("missing.toml"));
+        assert!(!missing.passed && missing.assertions.is_empty());
+        assert!(missing.error.unwrap().contains("missing.toml"));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     fn test_boot_rom() -> Vec<u8> {

@@ -7,8 +7,9 @@ mod tui;
 
 pub use manifest::{ImageManifest, ModuleManifest, package_manifest};
 pub use runner::{
-    BlockMediaAssertion, DEFAULT_MAX_TICKS, ExpectedCpuMode, HeadlessAssertion, HeadlessInput,
-    HeadlessTest, RamPrefill, RunOptions, RunResult, run_headless, run_image,
+    AssertionOutcome, BlockMediaAssertion, DEFAULT_MAX_TICKS, ExpectedCpuMode, HeadlessAssertion,
+    HeadlessInput, HeadlessTest, RamPrefill, RunOptions, RunResult, TestReport, run_headless,
+    run_image, run_test,
 };
 pub use tui::run_tui;
 

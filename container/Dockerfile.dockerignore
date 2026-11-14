@@ -12,6 +12,8 @@
 !fixtures/**
 !container/
 !container/**
+!conformance/
+!conformance/**
 **/target/
 **/build/
 **/.env
@@ -20,3 +22,4 @@
 **/*.pem
 **/id_ed25519*
 **/id_rsa*
+**/__pycache__/

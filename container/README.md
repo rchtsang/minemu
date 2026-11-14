@@ -175,6 +175,55 @@ just test-all hw1
 The HW1 Just workflow is implemented in the starter and course repositories and
 has been validated against the completed course implementation.
 
+## Autograder Base Image
+
+The `grader` Dockerfile target is the base for homework autograders, for
+example on Gradescope. It contains `minemu`, the ARM toolchain, `make`, `just`,
+Python 3, and the `minemu_grade` runner (`container/grader/`). It does not
+contain the student editor tooling.
+
+```sh
+just --justfile container/justfile grader-build   # tag minemu-grader:local
+just --justfile container/justfile grader-smoke   # grade conformance/ inside the image
+just --justfile container/justfile grader-smoke-local ~/.cargo/targets/debug/minemu
+```
+
+A homework autograder image builds `FROM` this target and copies a
+`grader.toml`, plus any hidden tests, to `/autograder/source`. The image's
+`/autograder/run_autograder` then:
+
+1. copies each `[[overlay]]` (hidden tests) into the submission;
+2. runs the `[submission].build` commands; a failure scores every test 0 and
+   shows the build log;
+3. runs each `[[test]]` manifest with `minemu test --report-file` after its
+   optional `setup` command;
+4. writes `/autograder/results/results.json` with one Gradescope test per
+   manifest.
+
+A manifest earns its `points` when `minemu test` exits 0. With
+`partial = true`, it earns a share proportional to the assertions that passed.
+Each test's output lists every assertion as PASS or FAIL, followed by the end of
+the UART output and the trace values. `visibility` is passed through to
+Gradescope, e.g. `after_due_date` for hidden tests.
+
+```toml
+[submission]
+build = ["make clean", "make image"]
+
+[[overlay]]
+from = "hidden/hw1"          # relative to grader.toml
+to = "tests/hidden/hw1"      # relative to the submission
+
+[[test]]
+name = "echo"
+manifest = "tests/hw1/echo.toml"
+points = 10
+setup = "make -C tests/hw1 prepare-echo"
+visibility = "visible"
+```
+
+See `container/grader/minemu_grade/grader.py` for every option and its default.
+
 ## Credentials And Host Access
 
 The image definition does not add API keys, Git credentials, SSH keys, or a

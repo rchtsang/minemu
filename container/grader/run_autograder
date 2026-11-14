@@ -1,0 +1,5 @@
+#!/bin/sh
+# Gradescope entry point. A homework autograder image copies its grader.toml
+# (and any hidden tests it overlays) to /autograder/source.
+set -eu
+exec python3 -m minemu_grade /autograder/source/grader.toml

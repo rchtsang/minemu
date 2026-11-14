@@ -107,3 +107,43 @@ USER dev
 WORKDIR /workspace
 
 CMD ["zsh", "-l"]
+
+# Autograder base image. Homework autograders build FROM this target and copy
+# their grader.toml (plus any hidden tests it overlays) to /autograder/source.
+FROM debian:bookworm-slim AS grader
+
+LABEL org.opencontainers.image.source="https://github.com/rchtsang/minemu"
+
+RUN printf '%s\n' \
+      'Acquire::http::No-Cache "true";' \
+      'Acquire::https::No-Cache "true";' \
+      'Acquire::http::Pipeline-Depth "0";' \
+      'Acquire::https::Pipeline-Depth "0";' \
+      'Acquire::Retries "3";' \
+      'Acquire::By-Hash "force";' \
+      > /etc/apt/apt.conf.d/99minemu-network \
+    && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* \
+    && apt-get update \
+    && apt-get install --yes --no-install-recommends \
+      binutils-arm-none-eabi \
+      ca-certificates \
+      gcc-arm-none-eabi \
+      git \
+      make \
+      python3 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=minemu-builder /src/target/release/minemu /usr/local/bin/minemu
+COPY --from=minemu-builder /usr/local/cargo/bin/just /usr/local/bin/just
+COPY container/grader /opt/minemu-grade
+# Only for the image's own smoke test.
+COPY conformance /opt/minemu-grade/conformance
+RUN mkdir -p /autograder/source /autograder/results \
+    && cp /opt/minemu-grade/run_autograder /autograder/run_autograder
+
+ENV LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    PYTHONPATH=/opt/minemu-grade
+
+WORKDIR /autograder
+CMD ["/autograder/run_autograder"]

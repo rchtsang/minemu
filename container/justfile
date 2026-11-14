@@ -5,6 +5,7 @@ container := justfile_directory()
 dockerfile := justfile_directory() / "Dockerfile"
 docker := env_var_or_default("DOCKER", "docker")
 image := env_var_or_default("IMAGE", "minemu-dev:local")
+grader_image := env_var_or_default("GRADER_IMAGE", "minemu-grader:local")
 repository := env_var_or_default("REPOSITORY", "rtsang1/cs492-stevens")
 buildx_builder := env_var_or_default("BUILDX_BUILDER", "minemu-multiarch")
 dev_uid := `uid="$(id -u)"; if [ "$uid" -eq 0 ]; then printf 1000; else printf %s "$uid"; fi`
@@ -89,7 +90,25 @@ shell: build
       --workdir /workspace \
       "{{ image }}"
 
+# Build the autograder base image.
+grader-build:
+    {{ docker }} build \
+      --file "{{ dockerfile }}" \
+      --target grader \
+      --tag "{{ grader_image }}" \
+      "{{ workspace }}"
+
+# Grade a copy of the conformance suite inside the autograder image.
+grader-smoke: grader-build
+    {{ docker }} run --rm --env MINEMU_REPO=/opt/minemu-grade \
+      "{{ grader_image }}" /opt/minemu-grade/smoke.sh
+
+# Grade a copy of the conformance suite with the host's minemu build.
+grader-smoke-local minemu="minemu":
+    "{{ container }}/grader/smoke.sh" "{{ minemu }}"
+
 # Remove locally built images and container build artifacts.
 clean:
     -{{ docker }} image rm "{{ image }}"
+    -{{ docker }} image rm "{{ grader_image }}"
     rm -rf "{{ container }}/build"

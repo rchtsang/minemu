@@ -1,0 +1,26 @@
+# Smoke-test configuration: grades a copy of conformance/ as a "submission".
+
+[submission]
+build = ["make images MINEMU=\"${MINEMU:-minemu}\""]
+
+# A hidden test, overlaid into the submission before building.
+[[overlay]]
+from = "hidden-uart.toml"
+to = "uart/hidden-uart.toml"
+
+[[test]]
+name = "baseline boot handoff"
+manifest = "baseline/test.toml"
+points = 10
+
+[[test]]
+name = "uart"
+manifest = "uart/test.toml"
+points = 10
+
+[[test]]
+name = "hidden uart (fails one of seven assertions)"
+manifest = "uart/hidden-uart.toml"
+points = 7
+partial = true
+visibility = "after_due_date"

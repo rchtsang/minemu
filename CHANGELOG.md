@@ -11,6 +11,9 @@ All notable changes to `minemu` are documented in this file.
   and trace values.
 - Assertions `uart0_equals`/`uart1_equals`, `uart0_not_contains`/
   `uart1_not_contains`, and `trace_contains` (ordered subsequence).
+- Autograder base image (`grader` Dockerfile target) with the `minemu_grade`
+  runner, which builds a submission, runs `minemu test` manifests, and writes
+  Gradescope results with per-assertion feedback and optional partial credit.
 
 ### Changed
 

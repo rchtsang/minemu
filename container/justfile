@@ -6,6 +6,7 @@ dockerfile := justfile_directory() / "Dockerfile"
 docker := env_var_or_default("DOCKER", "docker")
 image := env_var_or_default("IMAGE", "minemu-dev:local")
 grader_image := env_var_or_default("GRADER_IMAGE", "minemu-grader:local")
+grader_repository := env_var_or_default("GRADER_REPOSITORY", "rtsang1/minemu-grader")
 repository := env_var_or_default("REPOSITORY", "rtsang1/cs492-stevens")
 buildx_builder := env_var_or_default("BUILDX_BUILDER", "minemu-multiarch")
 dev_uid := `uid="$(id -u)"; if [ "$uid" -eq 0 ]; then printf 1000; else printf %s "$uid"; fi`
@@ -97,6 +98,40 @@ grader-build:
       --target grader \
       --tag "{{ grader_image }}" \
       "{{ workspace }}"
+
+# Build and push one architecture-specific grader tag on its native host.
+grader-publish-platform platform: buildx-builder
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ platform }}" in
+      amd64|arm64) ;;
+      *) printf 'unsupported platform: %s (expected amd64 or arm64)\n' "{{ platform }}" >&2; exit 2 ;;
+    esac
+    version="$(cargo metadata --manifest-path "{{ workspace }}/Cargo.toml" --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "minemu") | .version')"
+    tag="{{ grader_repository }}:${version}-{{ platform }}"
+    {{ docker }} buildx build \
+      --builder "{{ buildx_builder }}" \
+      --platform "linux/{{ platform }}" \
+      --file "{{ dockerfile }}" \
+      --target grader \
+      --tag "${tag}" \
+      --provenance=mode=max \
+      --sbom=true \
+      --push \
+      "{{ workspace }}"
+    {{ docker }} buildx imagetools inspect "${tag}"
+
+# Combine the pushed grader architecture tags into the version and latest tags.
+grader-publish:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    version="$(cargo metadata --manifest-path "{{ workspace }}/Cargo.toml" --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "minemu") | .version')"
+    {{ docker }} buildx imagetools create \
+      --tag "{{ grader_repository }}:${version}" \
+      --tag "{{ grader_repository }}:latest" \
+      "{{ grader_repository }}:${version}-amd64" \
+      "{{ grader_repository }}:${version}-arm64"
+    {{ docker }} buildx imagetools inspect "{{ grader_repository }}:${version}"
 
 # Grade a copy of the conformance suite inside the autograder image.
 grader-smoke: grader-build

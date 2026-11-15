@@ -224,6 +224,13 @@ visibility = "visible"
 
 See `container/grader/minemu_grade/grader.py` for every option and its default.
 
+Publish the base image the same way as the student image: run
+`grader-publish-platform amd64` and `grader-publish-platform arm64` on native
+hosts, then `grader-publish`, which tags
+`$GRADER_REPOSITORY:<minemu version>` and `:latest` (default repository
+`rtsang1/minemu-grader`). Homework Dockerfiles select it with
+`--build-arg GRADER_IMAGE=rtsang1/minemu-grader:<version>`.
+
 ## Credentials And Host Access
 
 The image definition does not add API keys, Git credentials, SSH keys, or a

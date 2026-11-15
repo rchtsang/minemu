@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.96.0-bookworm AS minemu-builder
+FROM rust:1.96.0-trixie AS minemu-builder
 
 ARG JUST_VERSION=1.57.0
 
@@ -34,14 +34,14 @@ RUN cargo build --locked --release -p minemu \
     && cargo install just --version "${JUST_VERSION}" --locked \
     && strip target/release/minemu
 
-FROM node:22-bookworm-slim AS opencode-builder
+FROM node:22-trixie-slim AS opencode-builder
 
 ARG OPENCODE_VERSION=1.18.29
 
 RUN npm install --global "opencode-ai@${OPENCODE_VERSION}" \
     && npm cache clean --force
 
-FROM debian:bookworm-slim AS student
+FROM debian:trixie-slim AS student
 
 ARG DEV_UID=1000
 ARG DEV_GID=1000
@@ -110,7 +110,7 @@ CMD ["zsh", "-l"]
 
 # Autograder base image. Homework autograders build FROM this target and copy
 # their grader.toml (plus any hidden tests it overlays) to /autograder/source.
-FROM debian:bookworm-slim AS grader
+FROM debian:trixie-slim AS grader
 
 LABEL org.opencontainers.image.source="https://github.com/rchtsang/minemu"
 

@@ -178,7 +178,9 @@ has been validated against the completed course implementation.
 ## Autograder Base Image
 
 The `grader` Dockerfile target is the base for homework autograders, for
-example on Gradescope. It contains `minemu`, the ARM toolchain, `make`, `just`,
+example on Gradescope. Like the student image it is based on Debian trixie, whose
+`arm-none-eabi-gcc` 14.2.1 also builds the template's canonical Boot ROM. It
+contains `minemu`, the ARM toolchain, `make`, `just`,
 Python 3, and the `minemu_grade` runner (`container/grader/`). It does not
 contain the student editor tooling.
 

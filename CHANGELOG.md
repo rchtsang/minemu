@@ -2,6 +2,14 @@
 
 All notable changes to `minemu` are documented in this file.
 
+## Unreleased
+
+### Changed
+
+- Container images are based on Debian trixie (previously bookworm), so the
+  student and grader toolchain is `arm-none-eabi-gcc` 14.2.1, the compiler
+  that reproduces the template's canonical Boot ROM.
+
 ## 0.2.5 - 2026-11-14
 
 ### Added

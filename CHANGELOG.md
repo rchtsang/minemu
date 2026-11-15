@@ -2,7 +2,7 @@
 
 All notable changes to `minemu` are documented in this file.
 
-## Unreleased
+## 0.2.5 - 2026-11-14
 
 ### Added
 

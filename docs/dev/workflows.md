@@ -5,7 +5,7 @@
 
 ## Prerequisites
 
-Initialize both public HTTPS submodules in a fresh checkout:
+Initialize the `minimum-template` submodule in a fresh checkout:
 
 ```sh
 git submodule update --init --recursive
@@ -57,10 +57,10 @@ make -C minimum-template \
   MINEMU="cargo run --manifest-path $PWD/Cargo.toml -p minemu --" image
 ```
 
-The first Make invocation rebuilds and compares the canonical Boot ROM, builds
-the starter kernel and user program, and builds all kernel examples. It does not
-package the system image. The second invocation packages
-`minimum-template/image/build/minimum.img` using the workspace CLI.
+The first Make invocation builds the starter kernel and supplied library into
+`minimum-template/build/kernel.elf` (run `make -C minimum-template/bootloader check`
+to verify the canonical Boot ROM). The second invocation packages
+`minimum-template/build/minimum.img` using the workspace CLI.
 
 For standalone template commands and the normal student workflow, see the
 [`minimum-template` quickstart](../../minimum-template/README.md).
@@ -121,7 +121,7 @@ make -C minimum-template clean
 make -C conformance clean
 ```
 
-Each submodule clean recursively removes its component-local `build/`
-directories. The conformance clean also removes every registered focused-case
-build directory and the block case's disposable disk. Neither command removes
-the checked-in canonical `bootloader/bootloader.bin`.
+Each clean removes its component-local `build/` directories. The conformance
+clean also removes every registered focused-case build directory and the block
+case's disposable disk. Neither command removes the checked-in canonical
+`bootloader/bootloader.bin`.

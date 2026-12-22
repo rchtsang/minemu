@@ -169,11 +169,11 @@ workflow:
 make clean
 make
 make image
-just test-all hw1
+make test-all HW=hw1
 ```
 
-The HW1 Just workflow is implemented in the starter and course repositories and
-has been validated against the completed course implementation.
+The HW1 and HW2 Make test workflows are implemented in `minimum-template` and
+validated against the reference implementation.
 
 ## Autograder Base Image
 

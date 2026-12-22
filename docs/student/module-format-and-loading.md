@@ -9,14 +9,15 @@
 Each module has a UTF-8 name, an A32 entry VA, and fixed-VA load segments. Each
 segment supplies initialized bytes, an in-memory size, and readable, writable,
 and executable flags. No module record assigns a physical address or serializes
-user accessibility; the kernel adds `MINEMU_PTE_USER` when its address-space
-policy maps the segment for user execution.
+user accessibility; the kernel adds `PTE_USER` (`<platform/mmu.h>`) when its
+address-space policy maps the segment for user execution.
 
 ## Typical Loader
 
 A kernel loader can:
 
-1. Locate the module table through the boot-info record and System ROM PA.
+1. Locate the module table through the boot-info record and the high-half
+   System ROM mapping (`SYSTEM_ROM_VBASE` in `<platform/memmap.h>`).
 2. Validate or trust the host-validated module metadata according to its threat
    model.
 3. Allocate one physical frame for each covered module VA page.

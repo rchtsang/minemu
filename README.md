@@ -2,8 +2,8 @@
 
 `minemu` is a deterministic A32 teaching platform for operating-systems
 coursework. This repository contains the Rust emulator, image packer, terminal
-UI, headless test runner, platform documentation, and two related projects as
-Git submodules.
+UI, headless test runner, platform documentation, an in-tree guest conformance
+suite, and the student starter template as a Git submodule.
 
 ## Repositories
 

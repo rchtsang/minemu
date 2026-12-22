@@ -1,66 +1,39 @@
-# Remaining Course Foundations And Release Plan
+# Course Foundations And Release Plan
 
 ## Status
 
-The multi-unit block controller, Platform ABI v2 documentation, host tooling,
-guest headers, supplied synchronous block interface, and conformance fixtures
-are implemented in `minemu` 0.2.3. This plan tracks only unfinished work.
+`minemu` 0.2.5 provides the Platform ABI v2 emulator (including the two-unit
+block controller), headless multi-assertion and JSON test reporting, the
+self-contained `conformance/` suite, and the Debian trixie student and
+autograder container images (`minemu_grade`).
 
-`minimum-template` is the canonical source for supplied guest components.
-Validate changes there, synchronize shared artifacts into `minimum-rtsang`, and
-then run each repository's verification. The `conformance/` suite owns its own
-Boot ROM and runtime and is not synchronized with the template.
+The redesigned seven-assignment `minimum` course (`minimum-template` and
+`minimum-rtsang`) uses clean layer ownership (`platform/`, `lib/`, `include/`,
+`user/{include,lib}/` supplied; `kernel/` and `user/prog/` student-owned) and
+defers virtual memory and user mode until HW5:
 
-## Bootstrap Workspace
+- **HW1** (console & interrupts) and **HW2** (syscalls & cooperative processes)
+  are implemented with public tests, reference solutions (`sol-hw1`, `sol-hw2`),
+  and Gradescope autograders.
+- **HW3–HW7** (preemptive scheduling, concurrency/sync/IPC, virtual memory &
+  user mode, demand paging, and filesystem) have architectural contracts and
+  draft headers in `minimum-rtsang/staff/` and remain to be built out across
+  template branches (`hw3`–`hw7`), reference solutions, autograders, and student
+  handouts.
 
-Before Assignment 2 becomes authoritative:
+## Remaining Emulator And Release Work
 
-- Replace duplicated bootstrap workspace literals with named linker symbols or
-  shared assembly constants where practical.
-- Export the complete reserved bootstrap range so allocators cannot return
-  page-table or handoff frames.
-- Synchronize startup and linker changes into `minimum-rtsang`.
-
-Primary files:
-
-- `minimum-template/kernel/src/startup/boot.S`
-- `minimum-template/kernel/linker/kernel.ld`
-- Mirrored startup and linker files in `minimum-rtsang`
-
-## Loader And Address Spaces
-
-Before Assignment 2 becomes authoritative, add a narrow instructor-owned eager
-address-space foundation to `minimum-template` that can:
-
-- Reserve bootstrap, kernel, and page-table physical ranges.
-- Allocate and release contiguous page-aligned user backing ranges.
-- Derive PTE permissions from the shared Readable, Writable, and Executable
-  module flags and reject unsupported flag combinations.
-- Create and destroy eager user address spaces while preserving supervisor
-  kernel, vector, and MMIO mappings.
-- Load packaged module segments, including BSS zeroing.
-- Map and zero a fixed user stack.
-- Validate user buffer ranges and required access.
-- Activate an address space with TTBR0 followed by TLBIALL.
-- Eagerly clone a single-threaded process address space for Assignment 3
-  `fork`. The released `process-basics` example provides this bounded teaching
-  implementation.
-
-Assignment 3 supplies process tables, eager process calls, queue primitives, and
-syscall examples so students can focus on `sched_yield` and pthread lifecycle
-operations. Keep timer scheduling and page-replacement policy student-owned.
-
-## Block Persistence Follow-Up
+### Block Persistence Follow-Up
 
 - Add explicit runtime tests for unit-1 flush failure, two simultaneous flush
   failures, first-error ordering, and terminal-failure persistence.
 - Record one manual TUI exercise attaching, modifying, pausing, resetting, and
   shutting down two distinct media files.
 
-## Release Engineering
+### Release Engineering
 
-- Publish native `linux/amd64` and `linux/arm64` images containing `minemu`
-  0.2.5 and Platform ABI v2.
+- Publish native `linux/amd64` and `linux/arm64` student and grader images
+  containing `minemu` 0.2.5 and Platform ABI v2.
 - Assemble the multi-platform version tag and smoke-test its immutable digest.
 - Maintain a representative throughput floor of 100,000 strict instructions
   per second.
@@ -71,13 +44,9 @@ and Platform ABI v1 artifact. Do not retag that digest as the ABI-v2 image.
 ## Validation
 
 ```sh
-cargo fmt --all -- --check
-cargo check --workspace --all-targets
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-make -C minimum-template clean all
-make -C conformance clean test
-make -C minimum-rtsang clean all
 just ci
+make -C minimum-rtsang clean image
+make -C minimum-rtsang test-all HW=hw1
+make -C minimum-rtsang test-all HW=hw2
 git diff --check
 ```

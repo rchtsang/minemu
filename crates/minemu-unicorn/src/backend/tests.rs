@@ -1181,6 +1181,103 @@ fn ttbr_switch_requires_and_honors_tlbiall() {
     assert_eq!(backend.register(RegisterARM::R1).unwrap(), 2);
 }
 
+#[test]
+fn tlbiall_flushes_stale_tb_after_aliased_code_rewrite() {
+    let mut machine = Machine::default();
+    let ram = MemRegion::Ram.base().get();
+    let directory = ram;
+    let l2_low = ram + 0x1000;
+    let l2_alias = ram + 0x2000;
+    let driver_page = ram + 0x3000;
+    let shared_code_page = ram + 0x4000;
+
+    // VA 0x0000_0000 -> driver_page (RX)
+    // VA 0x0000_1000 -> shared_code_page (RX)
+    // VA 0x0040_0000 -> shared_code_page (RW alias, simulating high-half direct map)
+    machine
+        .memory
+        .write_u32(PhysicalAddress::new(directory), l2_low | PTE_VALID)
+        .unwrap();
+    machine
+        .memory
+        .write_u32(PhysicalAddress::new(directory + 4), l2_alias | PTE_VALID)
+        .unwrap();
+    machine
+        .memory
+        .write_u32(
+            PhysicalAddress::new(l2_low),
+            driver_page | PTE_VALID | PTE_READABLE | PTE_EXECUTABLE,
+        )
+        .unwrap();
+    machine
+        .memory
+        .write_u32(
+            PhysicalAddress::new(l2_low + 4),
+            shared_code_page | PTE_VALID | PTE_READABLE | PTE_EXECUTABLE,
+        )
+        .unwrap();
+    machine
+        .memory
+        .write_u32(
+            PhysicalAddress::new(l2_alias),
+            shared_code_page | PTE_VALID | PTE_READABLE | PTE_WRITABLE,
+        )
+        .unwrap();
+
+    // Initial code at VA 0x1000: mov r0, #1; bx lr
+    machine
+        .memory
+        .write_range(
+            PhysicalAddress::new(shared_code_page),
+            &[
+                0x01, 0x00, 0xa0, 0xe3, // mov r0, #1
+                0x1e, 0xff, 0x2f, 0xe1, // bx lr
+            ],
+        )
+        .unwrap();
+
+    // Driver at VA 0x0000:
+    //   bl 0x1000            (caches TB for VA 0x1000 -> mov r0, #1)
+    //   mov r1, r0           (r1 = 1)
+    //   str r3, [r2]         (overwrite PA shared_code_page via RW alias 0x0040_0000 with `mov r0, #2`)
+    //   mcr TLBIALL          (must flush TB cache as well as TLB)
+    //   bl 0x1000            (must execute updated `mov r0, #2`)
+    //   bkpt #0
+    let mut driver = Vec::new();
+    driver.extend(0xeb00_03fe_u32.to_le_bytes()); // bl 0x1000 (from PC=0: offset=(0x1000-8)/4=0x3fe)
+    driver.extend(0xe1a0_1000_u32.to_le_bytes()); // mov r1, r0
+    driver.extend(0xe582_3000_u32.to_le_bytes()); // str r3, [r2]
+    driver.extend(0xee08_0f17_u32.to_le_bytes()); // mcr p15, 0, r0, c8, c7, 0 (TLBIALL)
+    driver.extend(0xeb00_03fa_u32.to_le_bytes()); // bl 0x1000 (from PC=0x10: offset=(0x1000-0x18)/4=0x3fa)
+    driver.extend(0xe120_0070_u32.to_le_bytes()); // bkpt #0
+    machine
+        .memory
+        .write_range(PhysicalAddress::new(driver_page), &driver)
+        .unwrap();
+
+    machine.mmu.set_ttbr0(PhysicalAddress::new(directory));
+    machine.mmu.set_enabled(true);
+    let mut backend = UnicornBackend::new(machine).unwrap();
+    backend
+        .set_register(RegisterARM::CPSR, CpuMode::Supervisor.bits())
+        .unwrap();
+    backend.set_register(RegisterARM::R2, 0x0040_0000).unwrap();
+    backend.set_register(RegisterARM::R3, 0xe3a0_0002).unwrap(); // mov r0, #2
+
+    let mut pc = 0u32;
+    loop {
+        match backend.run(pc, u32::MAX, 64) {
+            BackendStop::Breakpoint { .. } => break,
+            BackendStop::Cp15Boundary | BackendStop::InstructionBudget => {
+                pc = backend.program_counter().unwrap();
+            }
+            stop => panic!("unexpected stop {stop:?}"),
+        }
+    }
+    assert_eq!(backend.register(RegisterARM::R1).unwrap(), 1);
+    assert_eq!(backend.register(RegisterARM::R0).unwrap(), 2);
+}
+
 mod batch_independence {
     use minemu_core::{InterruptUpdate, Machine, PhysicalMemoryAccess};
     use minemu_platform::{

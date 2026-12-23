@@ -364,10 +364,19 @@ impl UnicornBackend {
                     Cp15Operation::SetMmuEnabled(enabled) if enabled != self.machine().mmu.enabled()
                 );
                 self.machine_mut().mmu.apply_cp15(operation);
-                if (mmu_toggled || matches!(operation, Cp15Operation::InvalidateAll))
-                    && let Err(error) = self.engine.ctl_flush_tlb()
-                {
-                    return BackendStop::Unicorn(error);
+                if mmu_toggled || matches!(operation, Cp15Operation::InvalidateAll) {
+                    if let Err(error) = self.engine.ctl_flush_tlb() {
+                        return BackendStop::Unicorn(error);
+                    }
+                    // A guest kernel may load new code into a recycled physical
+                    // frame through its high-half direct-map alias and then map
+                    // that same frame at an already-translated user VA. Unicorn
+                    // will not invalidate the cached TB at the user VA on an
+                    // aliased write, so flush the TB cache alongside the TLB.
+                    self.engine.get_data_mut().code_pages.clear();
+                    if let Err(error) = self.engine.ctl_flush_tb() {
+                        return BackendStop::Unicorn(error);
+                    }
                 }
                 BackendStop::Cp15Boundary
             }

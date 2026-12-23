@@ -13,16 +13,19 @@ The redesigned seven-assignment `minimum` course (`minimum-template` and
 defers virtual memory and user mode until HW5:
 
 - **HW1** (console & interrupts, `minimum-template` default `main`/`hw1` branch),
-  **HW2** (syscalls, unified Linux-style `struct task`, user-API `msh`, `hw2`
-  branch), **HW3** (preemptive round-robin scheduling, SysTick timer, wait
-  queues, idle thread, internal `kthread`s, `hw3` branch), and **HW4**
-  (sleeping sync primitives, refcounted FDs/pipes, user semaphores, POSIX-style
-  `pthread`s, `hw4` branch) are implemented with public tests, reference
-  solutions (`sol-hw1`..`sol-hw4`), and Gradescope autograders.
-- **HW5–HW7** (virtual memory & user mode, demand paging, and filesystem) have
-  architectural contracts and draft headers in `minimum-rtsang/staff/` and
-  remain to be built out across template branches (`hw5`–`hw7`), reference
-  solutions, autograders, and student handouts.
+  **HW2** (syscalls, unified Linux-style `struct task`, POSIX wait status,
+  user-API `msh`, `hw2` branch), **HW3** (preemptive round-robin scheduling,
+  SysTick timer, wait queues, idle thread, internal `kthread`s, `hw3` branch),
+  **HW4** (sleeping sync primitives, refcounted FDs/pipes, user semaphores,
+  POSIX-style `pthread`s, `hw4` branch), and **HW5** (two-level page tables in
+  `kernel/vm/aspace.c`, standalone user ELFs, `svc #0`, page-validated uaccess,
+  `fork`/`execv`, user-mode pthreads, `hw5` branch) are implemented with public
+  tests, docstring tests (`make doctest` / `make doctest-run`), reference
+  solutions (`sol-hw1`..`sol-hw5`), and Gradescope autograders.
+- **HW6–HW7** (demand paging and filesystem) have architectural contracts and
+  draft headers in `minimum-rtsang/staff/` and remain to be built out across
+  template branches (`hw6`–`hw7`), reference solutions, autograders, and
+  student handouts.
 
 ## Remaining Emulator And Release Work
 
@@ -53,5 +56,7 @@ make -C minimum-rtsang test-all HW=hw1
 make -C minimum-rtsang test-all HW=hw2
 make -C minimum-rtsang test-all HW=hw3
 make -C minimum-rtsang test-all HW=hw4
+make -C minimum-rtsang test-all HW=hw5
+make -C minimum-rtsang doctest-run
 git diff --check
 ```

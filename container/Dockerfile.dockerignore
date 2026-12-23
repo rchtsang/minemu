@@ -8,8 +8,6 @@
 !crates/**
 !docs/
 !docs/**
-!fixtures/
-!fixtures/**
 !container/
 !container/**
 !conformance/

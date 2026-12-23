@@ -12,14 +12,15 @@ The redesigned seven-assignment `minimum` course (`minimum-template` and
 `user/{include,lib}/` supplied; `kernel/` and `user/prog/` student-owned) and
 defers virtual memory and user mode until HW5:
 
-- **HW1** (console & interrupts) and **HW2** (syscalls & cooperative processes)
-  are implemented with public tests, reference solutions (`sol-hw1`, `sol-hw2`),
-  and Gradescope autograders.
-- **HW3–HW7** (preemptive scheduling, concurrency/sync/IPC, virtual memory &
-  user mode, demand paging, and filesystem) have architectural contracts and
-  draft headers in `minimum-rtsang/staff/` and remain to be built out across
-  template branches (`hw3`–`hw7`), reference solutions, autograders, and student
-  handouts.
+- **HW1** (console & interrupts, `minimum-template` default `main`/`hw1` branch)
+  and **HW2** (syscalls, unified Linux-style `struct task`, user-API `msh`,
+  `hw2` branch) are implemented with public tests, reference solutions
+  (`sol-hw1`, `sol-hw2`), and Gradescope autograders.
+- **HW3–HW7** (preemptive scheduling + internal `kthread`s, sync/FDs/pipes +
+  user POSIX-style `pthread`s, virtual memory & user mode, demand paging, and
+  filesystem) have architectural contracts and draft headers in
+  `minimum-rtsang/staff/` and remain to be built out across template branches
+  (`hw3`–`hw7`), reference solutions, autograders, and student handouts.
 
 ## Remaining Emulator And Release Work
 

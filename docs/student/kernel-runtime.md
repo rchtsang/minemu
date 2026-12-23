@@ -23,22 +23,35 @@ The synchronous stubs pass these template exception IDs (`<platform/trap.h>`):
 These numbers are a convention between the supplied assembly and C runtime,
 not values written by the machine.
 
-## Trap Frame
+## Trap Frame And Synchronous Exceptions
 
-The synchronous exception stubs save a `struct trap_frame` (`<platform/trap.h>`)
+Every synchronous exception stub (`UND`, `SVC`, prefetch abort, data abort)
+transitions onto the current SVC-mode kernel stack (`srsdb sp!, #0x13` +
+`cps #0x13`), saves an 88-byte `struct trap_frame` (`<platform/trap.h>`)
 containing `r0`–`r12`, `return_lr`, `spsr`, `exception_id`, `fault_pc`, `dfsr`,
-`dfar`, and banked user `sp`/`lr`, then call `platform_exception()`, which
-reports the fault on UART0 and halts via `panic()`. Later homework branches
-route SVC and user aborts to student-implemented handlers.
+`dfar`, and banked user `sp`/`lr`, and calls its C handler:
+
+- Undefined instruction: `platform_exception(frame)` (panics and halts).
+- Supervisor call (`SVC`): `svc_handler(frame)` (weak default in `lib/stubs.c`
+  calls `platform_exception()`; overridden in HW5).
+- Prefetch/data abort: `abort_handler(frame)` (weak default in `lib/stubs.c`
+  calls `platform_exception()`; overridden in HW5/HW6).
+
+If `svc_handler()` or `abort_handler()` returns, the stub branches to
+`trap_return(frame)`, which atomically restores `r0`–`r12`, banked user
+`sp`/`lr`, `PC`, and `CPSR`. Because aborts run on the faulting task's own SVC
+kernel stack, HW6 demand-paging swap I/O can safely yield, block, or be
+preempted.
 
 ## IRQ Flow
 
 On an IRQ, `platform_irq_entry` subtracts 4 from `lr_irq`, saves the return PC
 and SPSR onto the current SVC-mode stack (`srsdb sp!, #0x13`), switches to SVC
 mode (`cps #0x13`), saves the caller-saved registers and `lr_svc`, aligns the
-stack, and calls the student-implemented `void irq_handler(void)`
-(`<kernel/irq.h>`) with IRQs masked. When `irq_handler()` returns, the stub
-restores the saved registers and executes `rfeia sp!`.
+stack, calls the student-implemented `void irq_handler(void)`
+(`<kernel/irq.h>`) with IRQs masked, and then calls `sched_preempt_pending()`
+(weak no-op in `lib/stubs.c` until HW3). When both return, the stub restores
+the saved registers and executes `rfeia sp!`.
 
 Because the IRQ frame lives on the interrupted thread's own SVC kernel stack,
 later homeworks can perform a normal context switch from the IRQ return path.

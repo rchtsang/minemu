@@ -1,6 +1,5 @@
 **/.DS_Store
 **/target/
-fixtures/arm/build/
 minimum-*/
 conformance/**/build/
 **/__pycache__/

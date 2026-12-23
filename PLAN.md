@@ -14,15 +14,15 @@ defers virtual memory and user mode until HW5:
 
 - **HW1** (console & interrupts, `minimum-template` default `main`/`hw1` branch),
   **HW2** (syscalls, unified Linux-style `struct task`, user-API `msh`, `hw2`
-  branch), and **HW3** (preemptive round-robin scheduling, SysTick timer, wait
-  queues, idle thread, internal `kthread`s, `hw3` branch) are implemented with
-  public tests, reference solutions (`sol-hw1`, `sol-hw2`, `sol-hw3`), and
-  Gradescope autograders.
-- **HW4–HW7** (sync/FDs/pipes + user POSIX-style `pthread`s, virtual memory &
-  user mode, demand paging, and filesystem) have architectural contracts and
-  draft headers in `minimum-rtsang/staff/` and remain to be built out across
-  template branches (`hw4`–`hw7`), reference solutions, autograders, and student
-  handouts.
+  branch), **HW3** (preemptive round-robin scheduling, SysTick timer, wait
+  queues, idle thread, internal `kthread`s, `hw3` branch), and **HW4**
+  (sleeping sync primitives, refcounted FDs/pipes, user semaphores, POSIX-style
+  `pthread`s, `hw4` branch) are implemented with public tests, reference
+  solutions (`sol-hw1`..`sol-hw4`), and Gradescope autograders.
+- **HW5–HW7** (virtual memory & user mode, demand paging, and filesystem) have
+  architectural contracts and draft headers in `minimum-rtsang/staff/` and
+  remain to be built out across template branches (`hw5`–`hw7`), reference
+  solutions, autograders, and student handouts.
 
 ## Remaining Emulator And Release Work
 
@@ -52,5 +52,6 @@ make -C minimum-rtsang clean image
 make -C minimum-rtsang test-all HW=hw1
 make -C minimum-rtsang test-all HW=hw2
 make -C minimum-rtsang test-all HW=hw3
+make -C minimum-rtsang test-all HW=hw4
 git diff --check
 ```

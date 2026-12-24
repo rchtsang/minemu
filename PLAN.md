@@ -12,24 +12,19 @@ The redesigned seven-assignment `minimum` course (`minimum-template` and
 `user/{include,lib}/` supplied; `kernel/` and `user/prog/` student-owned) and
 defers virtual memory and user mode until HW5:
 
-- **HW1** (console & interrupts, `minimum-template` default `main`/`hw1` branch),
-  **HW2** (syscalls, unified Linux-style `struct task`, POSIX wait status,
-  user-API `msh`, `hw2` branch), **HW3** (preemptive round-robin scheduling,
-  SysTick timer, wait queues, idle thread, internal `kthread`s, `hw3` branch),
-  **HW4** (sleeping sync primitives, refcounted FDs/pipes, user semaphores,
-  POSIX-style `pthread`s, `hw4` branch), **HW5** (two-level page tables in
-  `kernel/vm/aspace.c`, standalone user ELFs, `svc #0`, page-validated uaccess,
-  `fork`/`execv`, user-mode pthreads, `hw5` branch), and **HW6** (swap device
-  on block unit 1, `sbrk`, lazy stacks, `vm_fault` + Clock second-chance
-  replacement in `kernel/vm/pager.c`, faulting uaccess, `hw6` branch) are
-  implemented with public tests, docstring tests (`make doctest` /
-  `make doctest-run`), reference solutions (`sol-hw1`..`sol-hw6`), and
-  Gradescope autograders.
-- **HW7** (filesystem: inodes, nested directories, block cache, `open`/`stat`/
-  `mkdir`/`rmdir`/`chdir`/`getcwd`, shell commands) has its architectural
-  contract and draft header in `minimum-rtsang/staff/` and remains to be built
-  out across template branch `hw7`, reference solution, autograder, and student
-  handouts.
+- **HW1–HW7** are all implemented across `minimum-template` branches (`main`/`hw1`
+  through `hw7`), reference solutions (`sol-hw1`..`sol-hw7`), docstring tests
+  (`make doctest` / `make doctest-run`), and Gradescope autograders
+  (`staff/autograders/hw1`..`hw7`):
+  - **HW1:** console & interrupts (`main`/`hw1`)
+  - **HW2:** syscalls, unified Linux-style `struct task`, POSIX wait status, user-API `msh` (`hw2`)
+  - **HW3:** preemptive round-robin scheduling, SysTick timer, wait queues, idle thread, internal `kthread`s (`hw3`)
+  - **HW4:** sleeping sync primitives, refcounted FDs/pipes, user semaphores, POSIX-style `pthread`s (`hw4`)
+  - **HW5:** two-level page tables (`kernel/vm/aspace.c`), standalone user ELFs, `svc #0`, page-validated uaccess, `fork`/`execv`, user-mode pthreads (`hw5`)
+  - **HW6:** swap device on block unit 1, `sbrk`, lazy stacks, `vm_fault` + Clock second-chance replacement (`kernel/vm/pager.c`), faulting uaccess (`hw6`)
+  - **HW7:** `MINF` filesystem on block unit 0 (`kernel/fs/fs.c`), write-back block cache, `mkfs.py`, direct + single-indirect blocks, nested directories, POSIX deferred unlink reclamation, per-process `cwd`, and `msh` filesystem commands (`hw7`)
+- **Remaining course work:** write the student Typst handouts for HW1–HW7 under
+  `minimum-rtsang/staff/handouts/`.
 
 ## Remaining Emulator And Release Work
 
@@ -62,6 +57,7 @@ make -C minimum-rtsang test-all HW=hw3
 make -C minimum-rtsang test-all HW=hw4
 make -C minimum-rtsang test-all HW=hw5
 make -C minimum-rtsang test-all HW=hw6
+make -C minimum-rtsang test-all HW=hw7
 make -C minimum-rtsang doctest-run
 git diff --check
 ```

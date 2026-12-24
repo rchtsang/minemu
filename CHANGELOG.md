@@ -2,7 +2,15 @@
 
 All notable changes to `minemu` are documented in this file.
 
-## Unreleased
+## 0.2.6 - 2026-12-24
+
+### Fixed
+
+- Flush Unicorn's JIT translation-block cache alongside the TLB on `TLBIALL`
+  and MMU enable/disable transitions, preventing stale code execution when a
+  guest kernel loads new code into a recycled physical frame via a different
+  virtual alias (such as the high-half direct map) and remaps it at a
+  previously executed user VA.
 
 ### Changed
 

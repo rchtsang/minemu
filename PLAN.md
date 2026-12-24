@@ -2,7 +2,7 @@
 
 ## Status
 
-`minemu` 0.2.5 provides the Platform ABI v2 emulator (including the two-unit
+`minemu` 0.2.6 provides the Platform ABI v2 emulator (including the two-unit
 block controller), headless multi-assertion and JSON test reporting, the
 self-contained `conformance/` suite, and the Debian trixie student and
 autograder container images (`minemu_grade`).
@@ -43,7 +43,7 @@ defers virtual memory and user mode until HW5:
 ### Release Engineering
 
 - Publish native `linux/amd64` and `linux/arm64` student and grader images
-  containing `minemu` 0.2.5 and Platform ABI v2.
+  containing `minemu` 0.2.6 and Platform ABI v2.
 - Assemble the multi-platform version tag and smoke-test its immutable digest.
 - Maintain a representative throughput floor of 100,000 strict instructions
   per second.

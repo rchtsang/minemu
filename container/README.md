@@ -177,12 +177,12 @@ validated against the reference implementation.
 
 ## Autograder Base Image
 
-The `grader` Dockerfile target is the base for homework autograders, for
-example on Gradescope. Like the student image it is based on Debian trixie, whose
-`arm-none-eabi-gcc` 14.2.1 also builds the template's canonical Boot ROM. It
-contains `minemu`, the ARM toolchain, `make`, `just`,
-Python 3, and the `minemu_grade` runner (`container/grader/`). It does not
-contain the student editor tooling.
+The `grader` Dockerfile target is the base for Gradescope homework autograders.
+It inherits from `gradescope/autograder-base:ubuntu-24.04` (preserving the
+Gradescope platform entrypoint and command) and adds `minemu` (compiled on
+Debian bookworm so its glibc linkage works on both Debian trixie and Ubuntu
+24.04), the ARM cross-toolchain, `make`, `just`, Python 3 + `PyYAML`, and the
+`minemu_grade` runner (`container/grader/`). It omits student editor tooling.
 
 ```sh
 just --justfile container/justfile grader-build   # tag minemu-grader:local
@@ -191,16 +191,23 @@ just --justfile container/justfile grader-smoke-local ~/.cargo/targets/debug/min
 ```
 
 A homework autograder image builds `FROM` this target and copies a
-`grader.toml`, plus any hidden tests, to `/autograder/source`. The image's
-`/autograder/run_autograder` then:
+`grader.toml`, plus any hidden tests, to `/autograder/source` (without
+replacing the base image entrypoint or command). Gradescope's harness invokes
+`/autograder/run_autograder`, which:
 
-1. copies each `[[overlay]]` (hidden tests) into the submission;
-2. runs the `[submission].build` commands; a failure scores every test 0 and
-   shows the build log;
-3. runs each `[[test]]` manifest with `minemu test --report-file` after its
+1. runs the optional `[files]` `file_check` against the read-only submission
+   (required files, `one_of` groups with image header checks, and `metadata.yml`
+   YAML schema validation);
+2. copies the submission into a scratch workspace (so `/autograder/submission`
+   is never mutated) and applies each `[[overlay]]` (hidden tests);
+3. runs the `[submission].build` commands; a failure scores every `[[test]]` 0
+   and shows the build log (while preserving `file_check`'s actual result);
+4. runs each `[[test]]` manifest with `minemu test --report-file` after its
    optional `setup` command;
-4. writes `/autograder/results/results.json` with one Gradescope test per
-   manifest.
+5. writes `/autograder/results/results.json` with one Gradescope test per check.
+
+Assignments with only `[files]` (such as HW0) do not require `[submission]` or
+`[[test]]` entries.
 
 A manifest earns its `points` when `minemu test` exits 0. With
 `partial = true`, it earns a share proportional to the assertions that passed.
@@ -209,6 +216,13 @@ the UART output and the trace values. `visibility` is passed through to
 Gradescope, e.g. `after_due_date` for hidden tests.
 
 ```toml
+[files]
+required = ["metadata.yml"]
+one_of = [["host.png", "host.jpg"], ["build.png", "build.jpg"]]
+
+[files.metadata]
+hw = 0
+
 [submission]
 build = ["make clean", "make image"]
 

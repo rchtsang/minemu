@@ -140,6 +140,7 @@ grader-smoke: grader-build
 
 # Grade a copy of the conformance suite with the host's minemu build.
 grader-smoke-local minemu="minemu":
+    PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="{{ container }}/grader" python3 -m unittest discover -s "{{ container }}/grader" -p "test_*.py"
     "{{ container }}/grader/smoke.sh" "{{ minemu }}"
 
 # Remove locally built images and container build artifacts.

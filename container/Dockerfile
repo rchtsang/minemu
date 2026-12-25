@@ -1,6 +1,8 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.96.0-trixie AS minemu-builder
+# Build on Debian bookworm (glibc 2.36) so the statically-linked Unicorn
+# minemu binary runs on both Debian trixie (student) and Ubuntu 24.04 (grader).
+FROM rust:1.96.0-bookworm AS minemu-builder
 
 ARG JUST_VERSION=1.57.0
 
@@ -108,9 +110,10 @@ WORKDIR /workspace
 
 CMD ["zsh", "-l"]
 
-# Autograder base image. Homework autograders build FROM this target and copy
-# their grader.toml (plus any hidden tests it overlays) to /autograder/source.
-FROM debian:trixie-slim AS grader
+# Gradescope autograder base image (Ubuntu 24.04 + Gradescope harness).
+# Homework autograders build FROM this target and copy their grader.toml
+# (plus any hidden tests it overlays) to /autograder/source.
+FROM gradescope/autograder-base:ubuntu-24.04 AS grader
 
 LABEL org.opencontainers.image.source="https://github.com/rchtsang/minemu"
 
@@ -124,13 +127,14 @@ RUN printf '%s\n' \
       > /etc/apt/apt.conf.d/99minemu-network \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt/archives/* \
     && apt-get update \
-    && apt-get install --yes --no-install-recommends \
+    && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
       binutils-arm-none-eabi \
       ca-certificates \
       gcc-arm-none-eabi \
       git \
       make \
       python3 \
+      python3-yaml \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=minemu-builder /src/target/release/minemu /usr/local/bin/minemu
@@ -138,12 +142,15 @@ COPY --from=minemu-builder /usr/local/cargo/bin/just /usr/local/bin/just
 COPY container/grader /opt/minemu-grade
 # Only for the image's own smoke test.
 COPY conformance /opt/minemu-grade/conformance
-RUN mkdir -p /autograder/source /autograder/results \
-    && cp /opt/minemu-grade/run_autograder /autograder/run_autograder
+RUN install -d -m 0700 /autograder/source \
+    && mkdir -p /autograder/results \
+    && cp /opt/minemu-grade/run_autograder /autograder/run_autograder \
+    && chmod 0555 /autograder/run_autograder
 
 ENV LANG=C.UTF-8 \
     LC_ALL=C.UTF-8 \
+    PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/opt/minemu-grade
 
 WORKDIR /autograder
-CMD ["/autograder/run_autograder"]
+# gradescope/autograder-base supplies the platform entrypoint and command.

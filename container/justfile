@@ -7,7 +7,7 @@ docker := env_var_or_default("DOCKER", "docker")
 image := env_var_or_default("IMAGE", "minemu-dev:local")
 grader_image := env_var_or_default("GRADER_IMAGE", "minemu-grader:local")
 grader_repository := env_var_or_default("GRADER_REPOSITORY", "rtsang1/minemu-grader")
-repository := env_var_or_default("REPOSITORY", "rtsang1/cs492-stevens")
+repository := env_var_or_default("REPOSITORY", "rtsang1/minemu")
 buildx_builder := env_var_or_default("BUILDX_BUILDER", "minemu-multiarch")
 dev_uid := `uid="$(id -u)"; if [ "$uid" -eq 0 ]; then printf 1000; else printf %s "$uid"; fi`
 

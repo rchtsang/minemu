@@ -74,9 +74,11 @@ move. Do not make a graded environment depend only on `latest`.
 ## Multi-Platform Publication
 
 The container Justfile manages a reusable Buildx builder named
-`minemu-multiarch`. Release images are built separately on native hosts rather
-than compiling Rust and Unicorn through QEMU. Build ARM64 on Apple Silicon and
-AMD64 on an x86-64 Windows or Linux host.
+`minemu-multiarch`. `minemu-builder` and `opencode-builder` run natively on
+`$BUILDPLATFORM` and cross-compile Rust/Unicorn (and fetch the target-arch
+OpenCode binary) for `$TARGETARCH`, avoiding QEMU emulation of `rustc` or
+Node.js. Both `arm64` and `amd64` images can therefore be built from one host
+(e.g. Apple Silicon) or separately on native hosts.
 
 Run the local smoke and repository checks before publishing:
 
@@ -88,21 +90,16 @@ just --justfile container/justfile smoke
 ### Architecture Images
 
 Authenticate to Docker Hub as `rtsang1` with a narrowly scoped access token on
-each build host:
+the build host:
 
 ```sh
 docker login --username rtsang1
 ```
 
-On the Apple Silicon host, build and push the ARM64 image:
+Build and push the ARM64 and AMD64 student images:
 
 ```sh
 just --justfile container/justfile publish-platform arm64
-```
-
-On the x86-64 host, build and push the AMD64 image:
-
-```sh
 just --justfile container/justfile publish-platform amd64
 ```
 

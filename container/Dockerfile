@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
-# Build on Debian bookworm (glibc 2.36) so the statically-linked Unicorn
-# minemu binary runs on both Debian trixie (student) and Ubuntu 24.04 (grader).
+# Build on Debian bookworm so the statically-linked Unicorn minemu binary runs
+# on both Debian trixie (student) and Ubuntu 22.04 (grader, glibc 2.35).
 # Run the Rust/Unicorn build natively on $BUILDPLATFORM and cross-compile when
 # TARGETARCH differs so foreign-arch builds do not run rustc/LLVM under QEMU.
 FROM --platform=$BUILDPLATFORM rust:1.96.0-bookworm AS minemu-builder
@@ -85,6 +85,11 @@ RUN set -eu; \
         readelf -h "${bin}" >&2; \
         exit 1; \
       }; \
+      if readelf -V "${bin}" | grep -Eq 'GLIBC_2\.(3[6-9]|[4-9][0-9])'; then \
+        echo "binary ${bin} requires glibc > 2.35 (incompatible with Ubuntu 22.04 grader)" >&2; \
+        readelf -V "${bin}" | grep -oE 'GLIBC_[0-9]+\.[0-9]+' | sort -Vu >&2; \
+        exit 1; \
+      fi; \
     done
 
 # Fetch the target-arch OpenCode binary natively on $BUILDPLATFORM so Node/npm
@@ -177,10 +182,10 @@ WORKDIR /workspace
 
 CMD ["zsh", "-l"]
 
-# Gradescope autograder base image (Ubuntu 24.04 + Gradescope harness).
+# Gradescope autograder base image (Ubuntu 22.04 + Gradescope harness, amd64).
 # Homework autograders build FROM this target and copy their grader.toml
 # (plus any hidden tests it overlays) to /autograder/source.
-FROM gradescope/autograder-base:ubuntu-24.04 AS grader
+FROM gradescope/autograder-base:ubuntu-22.04 AS grader
 
 LABEL org.opencontainers.image.source="https://github.com/rchtsang/minemu"
 
@@ -201,6 +206,7 @@ RUN printf '%s\n' \
       git \
       make \
       python3 \
+      python3-tomli \
       python3-yaml \
     && rm -rf /var/lib/apt/lists/*
 

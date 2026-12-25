@@ -11,24 +11,61 @@ repository := env_var_or_default("REPOSITORY", "rtsang1/minemu")
 buildx_builder := env_var_or_default("BUILDX_BUILDER", "minemu-multiarch")
 dev_uid := `uid="$(id -u)"; if [ "$uid" -eq 0 ]; then printf 1000; else printf %s "$uid"; fi`
 
-# Build the lightweight student image.
-build:
-    {{ docker }} build \
-      --file "{{ dockerfile }}" \
-      --target student \
-      --build-arg DEV_UID="{{ dev_uid }}" \
-      --tag "{{ image }}" \
-      "{{ workspace }}"
+# Build a local image (target: student or grader).
+build target="student":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ target }}" in
+      student)
+        {{ docker }} build \
+          --file "{{ dockerfile }}" \
+          --target student \
+          --build-arg DEV_UID="{{ dev_uid }}" \
+          --tag "{{ image }}" \
+          "{{ workspace }}"
+        ;;
+      grader)
+        {{ docker }} build \
+          --platform linux/amd64 \
+          --file "{{ dockerfile }}" \
+          --target grader \
+          --tag "{{ grader_image }}" \
+          "{{ workspace }}"
+        ;;
+      *)
+        printf 'unsupported target: %s (expected student or grader)\n' "{{ target }}" >&2
+        exit 2
+        ;;
+    esac
 
-# Rebuild the student image without cached layers.
-rebuild:
-    {{ docker }} build \
-      --file "{{ dockerfile }}" \
-      --target student \
-      --no-cache \
-      --build-arg DEV_UID="{{ dev_uid }}" \
-      --tag "{{ image }}" \
-      "{{ workspace }}"
+# Rebuild a local image without cached layers (target: student or grader).
+rebuild target="student":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ target }}" in
+      student)
+        {{ docker }} build \
+          --file "{{ dockerfile }}" \
+          --target student \
+          --no-cache \
+          --build-arg DEV_UID="{{ dev_uid }}" \
+          --tag "{{ image }}" \
+          "{{ workspace }}"
+        ;;
+      grader)
+        {{ docker }} build \
+          --platform linux/amd64 \
+          --file "{{ dockerfile }}" \
+          --target grader \
+          --no-cache \
+          --tag "{{ grader_image }}" \
+          "{{ workspace }}"
+        ;;
+      *)
+        printf 'unsupported target: %s (expected student or grader)\n' "{{ target }}" >&2
+        exit 2
+        ;;
+    esac
 
 # Create or select the reusable multi-platform Buildx builder.
 buildx-builder:
@@ -42,21 +79,37 @@ buildx-builder:
     fi
     {{ docker }} buildx inspect "{{ buildx_builder }}" --bootstrap
 
-# Build and push one architecture-specific version tag on its native host.
-publish-platform platform: buildx-builder
+# Build and push one architecture-specific version tag (target: student or grader).
+publish-platform platform target="student": buildx-builder
     #!/usr/bin/env bash
     set -euo pipefail
     case "{{ platform }}" in
       amd64|arm64) ;;
       *) printf 'unsupported platform: %s (expected amd64 or arm64)\n' "{{ platform }}" >&2; exit 2 ;;
     esac
+    case "{{ target }}" in
+      student)
+        repo="{{ repository }}"
+        ;;
+      grader)
+        if [ "{{ platform }}" != "amd64" ]; then
+          printf 'grader target only supports amd64 (gradescope/autograder-base is linux/amd64-only)\n' >&2
+          exit 2
+        fi
+        repo="{{ grader_repository }}"
+        ;;
+      *)
+        printf 'unsupported target: %s (expected student or grader)\n' "{{ target }}" >&2
+        exit 2
+        ;;
+    esac
     version="$(cargo metadata --manifest-path "{{ workspace }}/Cargo.toml" --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "minemu") | .version')"
-    tag="{{ repository }}:${version}-{{ platform }}"
+    tag="${repo}:${version}-{{ platform }}"
     {{ docker }} buildx build \
       --builder "{{ buildx_builder }}" \
       --platform "linux/{{ platform }}" \
       --file "{{ dockerfile }}" \
-      --target student \
+      --target "{{ target }}" \
       --tag "${tag}" \
       --provenance=mode=max \
       --sbom=true \
@@ -64,79 +117,61 @@ publish-platform platform: buildx-builder
       "{{ workspace }}"
     {{ docker }} buildx imagetools inspect "${tag}"
 
-# Combine the pushed architecture tags into the workspace version and latest tags.
-publish:
+# Combine pushed architecture tags into the workspace version and latest tags (target: student or grader).
+publish target="student":
     #!/usr/bin/env bash
     set -euo pipefail
     version="$(cargo metadata --manifest-path "{{ workspace }}/Cargo.toml" --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "minemu") | .version')"
-    {{ docker }} buildx imagetools inspect "{{ repository }}:${version}-amd64"
-    {{ docker }} buildx imagetools inspect "{{ repository }}:${version}-arm64"
+    case "{{ target }}" in
+      student)
+        repo="{{ repository }}"
+        sources=("${repo}:${version}-amd64" "${repo}:${version}-arm64")
+        ;;
+      grader)
+        repo="{{ grader_repository }}"
+        sources=("${repo}:${version}-amd64")
+        ;;
+      *)
+        printf 'unsupported target: %s (expected student or grader)\n' "{{ target }}" >&2
+        exit 2
+        ;;
+    esac
+    for src in "${sources[@]}"; do
+      {{ docker }} buildx imagetools inspect "${src}"
+    done
     {{ docker }} buildx imagetools create \
-      --tag "{{ repository }}:${version}" \
-      --tag "{{ repository }}:latest" \
-      "{{ repository }}:${version}-amd64" \
-      "{{ repository }}:${version}-arm64"
-    {{ docker }} buildx imagetools inspect "{{ repository }}:${version}"
-    {{ docker }} buildx imagetools inspect "{{ repository }}:latest"
+      --tag "${repo}:${version}" \
+      --tag "${repo}:latest" \
+      "${sources[@]}"
+    {{ docker }} buildx imagetools inspect "${repo}:${version}"
+    {{ docker }} buildx imagetools inspect "${repo}:latest"
 
-# Check the installed student tools.
-smoke: build
-    {{ docker }} run --rm "{{ image }}" /opt/minemu/container/smoke.sh
+# Smoke-test a locally built image (target: student or grader).
+smoke target="student": (build target)
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{ target }}" in
+      student)
+        {{ docker }} run --rm "{{ image }}" /opt/minemu/container/smoke.sh
+        ;;
+      grader)
+        {{ docker }} run --rm --platform linux/amd64 \
+          --env MINEMU_REPO=/opt/minemu-grade \
+          "{{ grader_image }}" /opt/minemu-grade/smoke.sh
+        ;;
+      *)
+        printf 'unsupported target: %s (expected student or grader)\n' "{{ target }}" >&2
+        exit 2
+        ;;
+    esac
 
-# Open a non-root shell with the repository mounted.
-shell: build
+# Open a non-root shell in the student image with the repository mounted.
+shell: (build "student")
     {{ docker }} run --rm --interactive --tty \
       --add-host host.docker.internal:host-gateway \
       --volume "{{ workspace }}:/workspace:Z" \
       --workdir /workspace \
       "{{ image }}"
-
-# Build the autograder base image.
-grader-build:
-    {{ docker }} build \
-      --file "{{ dockerfile }}" \
-      --target grader \
-      --tag "{{ grader_image }}" \
-      "{{ workspace }}"
-
-# Build and push one architecture-specific grader tag on its native host.
-grader-publish-platform platform: buildx-builder
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "{{ platform }}" in
-      amd64|arm64) ;;
-      *) printf 'unsupported platform: %s (expected amd64 or arm64)\n' "{{ platform }}" >&2; exit 2 ;;
-    esac
-    version="$(cargo metadata --manifest-path "{{ workspace }}/Cargo.toml" --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "minemu") | .version')"
-    tag="{{ grader_repository }}:${version}-{{ platform }}"
-    {{ docker }} buildx build \
-      --builder "{{ buildx_builder }}" \
-      --platform "linux/{{ platform }}" \
-      --file "{{ dockerfile }}" \
-      --target grader \
-      --tag "${tag}" \
-      --provenance=mode=max \
-      --sbom=true \
-      --push \
-      "{{ workspace }}"
-    {{ docker }} buildx imagetools inspect "${tag}"
-
-# Combine the pushed grader architecture tags into the version and latest tags.
-grader-publish:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    version="$(cargo metadata --manifest-path "{{ workspace }}/Cargo.toml" --no-deps --format-version 1 | jq -er '.packages[] | select(.name == "minemu") | .version')"
-    {{ docker }} buildx imagetools create \
-      --tag "{{ grader_repository }}:${version}" \
-      --tag "{{ grader_repository }}:latest" \
-      "{{ grader_repository }}:${version}-amd64" \
-      "{{ grader_repository }}:${version}-arm64"
-    {{ docker }} buildx imagetools inspect "{{ grader_repository }}:${version}"
-
-# Grade a copy of the conformance suite inside the autograder image.
-grader-smoke: grader-build
-    {{ docker }} run --rm --env MINEMU_REPO=/opt/minemu-grade \
-      "{{ grader_image }}" /opt/minemu-grade/smoke.sh
 
 # Grade a copy of the conformance suite with the host's minemu build.
 grader-smoke-local minemu="minemu":

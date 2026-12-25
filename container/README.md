@@ -178,15 +178,16 @@ validated against the reference implementation.
 ## Autograder Base Image
 
 The `grader` Dockerfile target is the base for Gradescope homework autograders.
-It inherits from `gradescope/autograder-base:ubuntu-24.04` (preserving the
-Gradescope platform entrypoint and command) and adds `minemu` (compiled on
-Debian bookworm so its glibc linkage works on both Debian trixie and Ubuntu
-24.04), the ARM cross-toolchain, `make`, `just`, Python 3 + `PyYAML`, and the
-`minemu_grade` runner (`container/grader/`). It omits student editor tooling.
+It inherits from `gradescope/autograder-base:ubuntu-22.04` (`linux/amd64`,
+preserving the Gradescope platform entrypoint and command) and adds `minemu`
+(compiled on Debian bookworm with glibc <= 2.35 symbol compatibility for both
+Debian trixie and Ubuntu 22.04), the ARM cross-toolchain, `make`, `just`,
+Python 3 + `tomli` + `PyYAML`, and the `minemu_grade` runner
+(`container/grader/`). It omits student editor tooling.
 
 ```sh
-just --justfile container/justfile grader-build   # tag minemu-grader:local
-just --justfile container/justfile grader-smoke   # grade conformance/ inside the image
+just --justfile container/justfile build grader   # tag minemu-grader:local (linux/amd64)
+just --justfile container/justfile smoke grader   # grade conformance/ inside the image
 just --justfile container/justfile grader-smoke-local ~/.cargo/targets/debug/minemu
 ```
 
@@ -240,9 +241,9 @@ visibility = "visible"
 
 See `container/grader/minemu_grade/grader.py` for every option and its default.
 
-Publish the base image the same way as the student image: run
-`grader-publish-platform amd64` and `grader-publish-platform arm64` on native
-hosts, then `grader-publish`, which tags
+Publish the base image using the same `publish-platform` and `publish` recipes
+with the `grader` target (`linux/amd64` only, matching Gradescope's runners):
+run `publish-platform amd64 grader`, then `publish grader`, which tags
 `$GRADER_REPOSITORY:<minemu version>` and `:latest` (default repository
 `rtsang1/minemu-grader`). Homework Dockerfiles select it with
 `--build-arg GRADER_IMAGE=rtsang1/minemu-grader:<version>`.

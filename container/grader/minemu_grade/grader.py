@@ -42,7 +42,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 (Ubuntu 22.04 gradescope base)
+    import tomli as tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
